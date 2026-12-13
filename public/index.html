@@ -1273,6 +1273,7 @@ float kernal(vec3 ver){
     const sceneName = SCENE_VIEWS[activeScene] ? SCENE_VIEWS[activeScene].name : '自定义';
     return [
       '=== 毒蘑菇性能测试报告 (Volume Shader BM) ===',
+      '测试地址: ' + ((typeof location !== 'undefined' && location.href) ? location.href : 'https://gput.1145.lol'),
       'GPU: ' + gpuName,
       '场景: ' + sceneName,
       '渲染分辨率: ' + canvas.width + ' × ' + canvas.height,

@@ -4,6 +4,7 @@
 
 本版本在 100% 还原原版 **1000 步三维 Mandelbulb 分形体积求根内核** 的基础上，新增了 **地面黑曜石波纹反射镜面（双反射光线步进）** 与 **模型表面二次自反射**，单像素最高执行 **3,000 步** 分形体积计算，打开网页即刻以 **2048 × 2048（极限档）** 全速运行。
 
+- **在线体验（Live Demo）**：[https://gput.1145.lol](https://gput.1145.lol)
 - **开源仓库**：[https://github.com/mpmp666/mushroom-benchmark](https://github.com/mpmp666/mushroom-benchmark)
 
 ---
