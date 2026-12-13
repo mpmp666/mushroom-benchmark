@@ -1,0 +1,1578 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>毒蘑菇性能测试 · Volume Shader BM (cznull 原版内核)</title>
+<style>
+  :root {
+    --vs-panel: rgba(12, 14, 18, 0.78);
+    --vs-text: #f3f4f6;
+    --vs-mute: rgba(243, 244, 246, 0.58);
+    --vs-line: rgba(255, 255, 255, 0.12);
+    --vs-accent: #ff7a45;
+    --vs-ok: #73d13d;
+    --vs-warn: #ff6b4a;
+    --vs-mid: #fadb14;
+    --vs-avg: #69c0ff;
+    --vs-stab: #b37feb;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: #000;
+    color: var(--vs-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
+  [hidden] { display: none !important; }
+
+  .vs-run {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100vw;
+    height: 100vh;
+    background: #000;
+    overflow: hidden;
+  }
+
+  #gl {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    display: block;
+    background: #000;
+    transform: translate(-50%, -50%);
+    touch-action: none;
+  }
+
+  .vs-hud {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    transition: opacity .18s ease;
+  }
+  body.hud-hidden .vs-hud {
+    opacity: 0;
+    pointer-events: none !important;
+  }
+  body.hud-hidden .vs-hud .vs-hit {
+    pointer-events: none !important;
+  }
+  .vs-hud .vs-hit { pointer-events: auto; }
+
+  .vs-top {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: max(14px, env(safe-area-inset-top)) 16px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .vs-meta {
+    min-width: 0;
+    padding-top: 4px;
+  }
+  .vs-title-text {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    color: rgba(255,255,255,0.92);
+    text-shadow: 0 1px 4px rgba(0,0,0,0.55);
+    line-height: 1.3;
+  }
+  .vs-gpu-text {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: rgba(255,255,255,0.55);
+    text-shadow: 0 1px 3px rgba(0,0,0,0.5);
+    max-width: min(460px, 58vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .vs-actions {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .vs-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 36px;
+    padding: 0 13px;
+    border-radius: 10px;
+    border: 1px solid var(--vs-line);
+    background: var(--vs-panel);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: var(--vs-text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .vs-btn:hover { background: rgba(30, 34, 42, 0.92); }
+  .vs-btn-accent {
+    background: var(--vs-accent);
+    border-color: var(--vs-accent);
+    color: #fff;
+  }
+  .vs-btn-accent:hover { background: #ff8c5e; }
+
+  .vs-fps-dock {
+    position: absolute;
+    left: 50%;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 16px;
+    border-radius: 14px;
+    background: var(--vs-panel);
+    border: 1px solid var(--vs-line);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    max-width: calc(100% - 24px);
+    z-index: 3;
+  }
+  .vs-fps-label { font-size: 18px; font-weight: 800; flex-shrink: 0; }
+  .vs-fps-stats { display: flex; gap: 12px; flex-wrap: wrap; }
+  .vs-stat { min-width: 44px; text-align: center; }
+  .vs-stat-k { display: block; font-size: 11px; color: var(--vs-mute); margin-bottom: 2px; }
+  .vs-stat-v { display: block; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .vs-stat-v.is-live { color: var(--vs-mid); }
+  .vs-stat-v.is-max { color: var(--vs-ok); }
+  .vs-stat-v.is-min { color: #ff7875; }
+  .vs-stat-v.is-avg { color: var(--vs-avg); }
+  .vs-stat-v.is-stab { color: var(--vs-stab); }
+  .vs-spark { width: 120px; height: 38px; display: block; flex-shrink: 0; }
+
+  .vs-credit {
+    position: absolute;
+    right: 14px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    font-size: 11px;
+    color: rgba(255,255,255,0.32);
+    pointer-events: none;
+  }
+  .vs-hint {
+    position: absolute;
+    left: 14px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    max-width: 38%;
+    font-size: 12px;
+    line-height: 1.45;
+    color: rgba(255,255,255,0.42);
+    pointer-events: none;
+  }
+
+  /* Settings panel */
+  .vs-side {
+    position: absolute;
+    top: 58px;
+    right: 12px;
+    width: min(370px, calc(100% - 24px));
+    max-height: calc(100% - 120px - env(safe-area-inset-bottom, 0px));
+    overflow: hidden;
+    padding: 14px 14px 10px;
+    border-radius: 14px;
+    background: rgba(16, 18, 22, 0.94);
+    border: 1px solid var(--vs-line);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    display: none;
+    flex-direction: column;
+    z-index: 5;
+  }
+  .vs-side.is-open { display: flex; }
+  .vs-side-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding-right: 2px;
+  }
+  .vs-side-title {
+    font-size: 14px;
+    font-weight: 700;
+    margin-bottom: 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .vs-side-close {
+    width: 28px; height: 28px; border: 0; border-radius: 8px;
+    background: rgba(255,255,255,0.08); color: #fff; cursor: pointer; font-size: 16px;
+  }
+  .vs-note {
+    margin: 0 0 12px;
+    font-size: 12px;
+    color: var(--vs-mute);
+    line-height: 1.5;
+  }
+  .vs-field-label {
+    display: block; font-size: 12px; color: var(--vs-mute); margin-bottom: 6px;
+  }
+  .vs-select,
+  .vs-textarea {
+    width: 100%;
+    border-radius: 10px;
+    border: 1px solid var(--vs-line);
+    background: #0d0f12;
+    color: #e8e8e8;
+    font-size: 13px;
+    outline: none;
+  }
+  .vs-select {
+    height: 38px;
+    padding: 0 10px;
+    margin-bottom: 12px;
+  }
+  .vs-presets {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .vs-presets button {
+    height: 36px;
+    border-radius: 10px;
+    border: 1px solid var(--vs-line);
+    background: rgba(255,255,255,0.06);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .vs-presets button.is-on {
+    border-color: rgba(255, 122, 69, 0.75);
+    background: rgba(255, 122, 69, 0.22);
+  }
+  .vs-textarea {
+    min-height: 170px;
+    padding: 10px 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    line-height: 1.45;
+    resize: vertical;
+    user-select: text;
+  }
+  .vs-side-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    flex-shrink: 0;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--vs-line);
+    background: rgba(16, 18, 22, 0.98);
+  }
+  .vs-side-actions .vs-btn { flex: 1 1 100px; }
+
+  /* Report modal */
+  .vs-modal {
+    position: absolute; inset: 0; z-index: 10; display: none;
+    align-items: center; justify-content: center; padding: 16px;
+    background: rgba(0,0,0,0.58);
+  }
+  .vs-modal.is-on { display: flex; }
+  .vs-modal-card {
+    width: min(420px, 100%); background: #161a20; border: 1px solid var(--vs-line);
+    border-radius: 16px; padding: 18px;
+  }
+  .vs-modal-card h3 { margin: 0 0 6px; font-size: 18px; }
+  .vs-modal-card > p { margin: 0 0 14px; color: var(--vs-mute); font-size: 13px; line-height: 1.5; }
+  .vs-result-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+  .vs-result-item { background: rgba(255,255,255,0.05); border-radius: 12px; padding: 10px 12px; }
+  .vs-result-item small { display: block; color: var(--vs-mute); font-size: 11px; margin-bottom: 4px; }
+  .vs-result-item b { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .vs-gpu-line { font-size: 12px; color: var(--vs-mute); margin-bottom: 14px; word-break: break-word; }
+  .vs-modal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .vs-modal-actions .vs-btn { flex: 1 1 120px; }
+
+  #showBtn {
+    position: fixed;
+    right: max(14px, env(safe-area-inset-right));
+    top: max(14px, env(safe-area-inset-top));
+    z-index: 8;
+  }
+
+  #pausedTag {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 7;
+    font-size: 13px;
+    letter-spacing: .4em;
+    color: var(--vs-mid);
+    padding: 10px 18px 10px 24px;
+    border: 1px solid var(--vs-line);
+    border-radius: 10px;
+    background: rgba(10, 12, 16, 0.78);
+    backdrop-filter: blur(8px);
+    pointer-events: none;
+  }
+
+  #toast {
+    position: fixed;
+    left: 50%;
+    top: 68px;
+    transform: translateX(-50%);
+    z-index: 20;
+    background: rgba(20, 24, 30, 0.92);
+    border: 1px solid var(--vs-line);
+    color: #fff;
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-size: 12px;
+    pointer-events: none;
+  }
+
+  #fatal {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgba(5, 5, 5, 0.94);
+  }
+  #fatal .card {
+    max-width: 520px;
+    border: 1px solid rgba(255, 107, 74, 0.4);
+    border-radius: 16px;
+    padding: 22px 24px;
+    background: #141012;
+  }
+  #fatal h1 { font-size: 16px; margin: 0 0 10px; color: var(--vs-warn); }
+  #fatal p { margin: 0 0 12px; color: #d0c2c4; line-height: 1.65; font-size: 13px; }
+  #fatal pre { margin: 0; white-space: pre-wrap; word-break: break-word; color: #9c8488; font-size: 11px; }
+
+  @media (max-width: 720px) {
+    .vs-top {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .vs-actions {
+      width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .vs-actions .vs-btn { flex: 1 1 auto; padding: 0 10px; font-size: 12px; }
+    .vs-gpu-text { max-width: 100%; }
+    .vs-fps-dock {
+      left: 12px; right: 12px; transform: none; width: auto;
+      flex-wrap: wrap; justify-content: center;
+      bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    }
+    .vs-spark { width: 100%; }
+    .vs-hint { display: none; }
+    .vs-credit {
+      bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+    }
+    .vs-side {
+      top: auto;
+      bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+      right: 12px;
+      left: 12px;
+      width: auto;
+      max-height: calc(100vh - 100px - env(safe-area-inset-bottom, 0px));
+    }
+  }
+</style>
+</head>
+<body>
+<div class="vs-run is-on" id="vs-run">
+  <canvas id="gl" width="2048" height="2048" aria-label="毒蘑菇 WebGL 性能测试画面"></canvas>
+
+  <div class="vs-hud" id="hud">
+    <div class="vs-top">
+      <div class="vs-meta">
+        <p class="vs-title-text">毒蘑菇性能测试 · Volume Shader BM (<span id="res">2048 × 2048</span> · <span id="frameMs">--</span> · <span id="uptime">00:00</span>)</p>
+        <p class="vs-gpu-text" id="gpu">检测 GPU…</p>
+      </div>
+      <div class="vs-actions vs-hit">
+        <button type="button" class="vs-btn" id="pauseBtn" data-action="pause">暂停</button>
+        <button type="button" class="vs-btn" id="qualityBtn" data-action="quality">画质：极限</button>
+        <button type="button" class="vs-btn" id="vs-report" data-action="report">成绩</button>
+        <button type="button" class="vs-btn" id="vs-settings" data-action="settings">设置</button>
+        <button type="button" class="vs-btn" data-action="fullscreen">全屏</button>
+        <button type="button" class="vs-btn" data-action="hide">隐藏 H</button>
+      </div>
+    </div>
+
+    <div class="vs-hint">左键旋转 · 右键平移 · 滚轮缩放 · 触屏单指旋转 / 双指平移缩放</div>
+    <div class="vs-credit">Shader by cznull@bilibili · 1000-step Volume Kernel + 地面双反射镜面 (最高 3000 步/像素)</div>
+
+    <div class="vs-fps-dock vs-hit">
+      <div class="vs-fps-label">FPS</div>
+      <div class="vs-fps-stats">
+        <div class="vs-stat"><span class="vs-stat-k">实时</span><span class="vs-stat-v is-live" id="fps">--</span></div>
+        <div class="vs-stat"><span class="vs-stat-k">最大</span><span class="vs-stat-v is-max" id="vs-fps-max">--</span></div>
+        <div class="vs-stat"><span class="vs-stat-k">最小</span><span class="vs-stat-v is-min" id="low1">--</span></div>
+        <div class="vs-stat"><span class="vs-stat-k">平均</span><span class="vs-stat-v is-avg" id="vs-fps-avg">--</span></div>
+        <div class="vs-stat"><span class="vs-stat-k">稳定</span><span class="vs-stat-v is-stab" id="vs-fps-stab">--</span></div>
+        <div class="vs-stat" hidden><span id="scale">×1.00</span><span id="steps">1000</span><span id="bounce">8</span><span id="vol">8</span><span id="aa">2048²</span></div>
+      </div>
+      <canvas class="vs-spark" id="spark" width="220" height="72"></canvas>
+    </div>
+  </div>
+
+  <div class="vs-side vs-hit" id="vs-side">
+    <div class="vs-side-title">
+      <span>渲染设置（cznull 原版内核）</span>
+      <button type="button" class="vs-side-close" id="vs-side-close">×</button>
+    </div>
+    <div class="vs-side-body">
+      <p class="vs-note">100% 提取自 toolshu.com/vsbm (cznull@bilibili 原版 1000 步黄金分割体积着色器)。默认开启 2048×2048 极限档。</p>
+
+      <label class="vs-field-label">场景预设</label>
+      <div class="vs-presets" id="vs-presets">
+        <button type="button" class="is-on" data-preset="mushroom">毒蘑菇</button>
+        <button type="button" data-preset="cosine">余弦场</button>
+        <button type="button" data-preset="julia">Julia</button>
+      </div>
+
+      <label class="vs-field-label" for="vs-quality">渲染分辨率</label>
+      <select class="vs-select" id="vs-quality">
+        <option value="512">512 × 512（流畅）</option>
+        <option value="1024">1024 × 1024（原版标准）</option>
+        <option value="1536">1536 × 1536（高负载）</option>
+        <option value="2048" selected>2048 × 2048（极限 · 默认）</option>
+        <option value="3072">3072 × 3072（炼狱 · 943万像素）</option>
+      </select>
+
+      <label class="vs-field-label" for="vs-kernel">Kernel 源码 (GLSL)</label>
+      <textarea class="vs-textarea" id="vs-kernel" spellcheck="false"></textarea>
+    </div>
+
+    <div class="vs-side-actions">
+      <button type="button" class="vs-btn" id="vs-reset-view">重置视角</button>
+      <button type="button" class="vs-btn" id="vs-reset-kernel">恢复默认内核</button>
+      <button type="button" class="vs-btn vs-btn-accent" id="vs-apply">应用内核</button>
+    </div>
+  </div>
+
+  <div class="vs-modal vs-hit" id="vs-modal">
+    <div class="vs-modal-card">
+      <h3>本次测试成绩</h3>
+      <p>基于 cznull@bilibili 原版体积着色器内核，可复制文本分享或下载报告。</p>
+      <div class="vs-result-grid">
+        <div class="vs-result-item"><small>平均 FPS</small><b id="vs-r-avg">--</b></div>
+        <div class="vs-result-item"><small>稳定性</small><b id="vs-r-stab">--</b></div>
+        <div class="vs-result-item"><small>最高 / 最低</small><b id="vs-r-range">--</b></div>
+        <div class="vs-result-item"><small>分辨率</small><b id="vs-r-res">--</b></div>
+      </div>
+      <div class="vs-gpu-line" id="vs-r-gpu"></div>
+      <div class="vs-modal-actions">
+        <button type="button" class="vs-btn vs-btn-accent" id="vs-copy">复制报告</button>
+        <button type="button" class="vs-btn" id="vs-download">下载报告</button>
+        <button type="button" class="vs-btn" id="vs-modal-close">继续测试</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<button type="button" class="vs-btn" id="showBtn" hidden>显示面板 H</button>
+<div id="pausedTag" hidden>已暂停</div>
+<div id="toast" hidden></div>
+
+<div id="fatal" hidden>
+  <div class="card">
+    <h1>无法启动 WebGL</h1>
+    <p>这个测试页需要支持 WebGL 的浏览器与可用的 GPU 硬件加速。请确认已开启硬件加速后刷新页面。</p>
+    <pre id="fatalMsg"></pre>
+  </div>
+</div>
+
+<script id="vs" type="x-shader/x-vertex">#version 100
+precision highp float;
+attribute vec4 position;
+varying vec3 dir, localdir;
+uniform vec3 right, forward, up, origin;
+uniform float x, y;
+void main() {
+   gl_Position = position;
+   dir = forward + right * position.x * x + up * position.y * y;
+   localdir.x = position.x * x;
+   localdir.y = position.y * y;
+   localdir.z = -1.0;
+}</script>
+
+<script id="fs" type="x-shader/x-fragment">#version 100
+#define PI 3.14159265358979324
+#define M_L 0.3819660113
+#define M_R 0.6180339887
+#define MAXR 8
+#define SOLVER 8
+#define FLOOR_Y -1.08
+precision highp float;
+float kernal(vec3 ver);
+uniform vec3 right, forward, up, origin;
+varying vec3 dir, localdir;
+uniform float len;
+
+bool traceVolume(
+   vec3 ro,
+   vec3 rd,
+   vec3 viewDir,
+   float marchLen,
+   out float hitR,
+   out vec3 hitPos,
+   out vec3 hitNorm,
+   out vec3 outCol
+) {
+   vec3 ver;
+   int sign = 0;
+   float v, v1, v2;
+   float r1, r2, r3, r4, m1, m2, m3, m4;
+   vec3 n, refl;
+   const float step = 0.002;
+   outCol = vec3(0.0);
+   hitR = 0.0;
+   hitPos = ro;
+   hitNorm = vec3(0.0, 1.0, 0.0);
+
+   v1 = kernal(ro + rd * (step * marchLen));
+   v2 = kernal(ro);
+   for (int k = 2; k < 1002; k++) {
+      ver = ro + rd * (step * marchLen * float(k));
+      v = kernal(ver);
+      if (v > 0.0 && v1 < 0.0) {
+         r1 = step * marchLen * float(k - 1);
+         r2 = step * marchLen * float(k);
+         m1 = kernal(ro + rd * r1);
+         m2 = kernal(ro + rd * r2);
+         for (int l = 0; l < SOLVER; l++) {
+            r3 = r1 * 0.5 + r2 * 0.5;
+            m3 = kernal(ro + rd * r3);
+            if (m3 > 0.0) {
+               r2 = r3;
+               m2 = m3;
+            } else {
+               r1 = r3;
+               m1 = m3;
+            }
+         }
+         if (r3 < 2.0 * marchLen) {
+            sign = 1;
+            break;
+         }
+      }
+      if (v < v1 && v1 > v2 && v1 < 0.0 && (v1 * 2.0 > v || v1 * 2.0 > v2)) {
+         r1 = step * marchLen * float(k - 2);
+         r2 = step * marchLen * (float(k) - 2.0 + 2.0 * M_L);
+         r3 = step * marchLen * (float(k) - 2.0 + 2.0 * M_R);
+         r4 = step * marchLen * float(k);
+         m2 = kernal(ro + rd * r2);
+         m3 = kernal(ro + rd * r3);
+         for (int l = 0; l < MAXR; l++) {
+            if (m2 > m3) {
+               r4 = r3;
+               r3 = r2;
+               r2 = r4 * M_L + r1 * M_R;
+               m3 = m2;
+               m2 = kernal(ro + rd * r2);
+            } else {
+               r1 = r2;
+               r2 = r3;
+               r3 = r4 * M_R + r1 * M_L;
+               m2 = m3;
+               m3 = kernal(ro + rd * r3);
+            }
+         }
+         if (m2 > 0.0) {
+            r1 = step * marchLen * float(k - 2);
+            r2 = r2;
+            m1 = kernal(ro + rd * r1);
+            m2 = kernal(ro + rd * r2);
+            for (int l = 0; l < SOLVER; l++) {
+               r3 = r1 * 0.5 + r2 * 0.5;
+               m3 = kernal(ro + rd * r3);
+               if (m3 > 0.0) {
+                  r2 = r3;
+                  m2 = m3;
+               } else {
+                  r1 = r3;
+                  m1 = m3;
+               }
+            }
+            if (r3 < 2.0 * marchLen && r3 > step * marchLen) {
+               sign = 1;
+               break;
+            }
+         } else if (m3 > 0.0) {
+            r1 = step * marchLen * float(k - 2);
+            r2 = r3;
+            m1 = kernal(ro + rd * r1);
+            m2 = kernal(ro + rd * r2);
+            for (int l = 0; l < SOLVER; l++) {
+               r3 = r1 * 0.5 + r2 * 0.5;
+               m3 = kernal(ro + rd * r3);
+               if (m3 > 0.0) {
+                  r2 = r3;
+                  m2 = m3;
+               } else {
+                  r1 = r3;
+                  m1 = m3;
+               }
+            }
+            if (r3 < 2.0 * marchLen && r3 > step * marchLen) {
+               sign = 1;
+               break;
+            }
+         }
+      }
+      v2 = v1;
+      v1 = v;
+   }
+   if (sign == 1) {
+      ver = ro + rd * r3;
+      hitR = r3;
+      hitPos = ver;
+      r1 = ver.x * ver.x + ver.y * ver.y + ver.z * ver.z;
+      n.x = kernal(ver - right * (r3 * 0.00025)) - kernal(ver + right * (r3 * 0.00025));
+      n.y = kernal(ver - up * (r3 * 0.00025)) - kernal(ver + up * (r3 * 0.00025));
+      n.z = kernal(ver + forward * (r3 * 0.00025)) - kernal(ver - forward * (r3 * 0.00025));
+      r3 = max(n.x * n.x + n.y * n.y + n.z * n.z, 1e-12);
+      n = n * (1.0 / sqrt(r3));
+      hitNorm = n;
+      ver = viewDir;
+      r3 = max(ver.x * ver.x + ver.y * ver.y + ver.z * ver.z, 1e-12);
+      ver = ver * (1.0 / sqrt(r3));
+      refl = n * (-2.0 * dot(ver, n)) + ver;
+      r3 = refl.x * 0.276 + refl.y * 0.920 + refl.z * 0.276;
+      r4 = n.x * 0.276 + n.y * 0.920 + n.z * 0.276;
+      r3 = max(0.0, r3);
+      r3 = r3 * r3 * r3 * r3;
+      r3 = r3 * 0.45 + r4 * 0.25 + 0.3;
+      n.x = sin(r1 * 10.0) * 0.5 + 0.5;
+      n.y = sin(r1 * 10.0 + 2.05) * 0.5 + 0.5;
+      n.z = sin(r1 * 10.0 - 2.05) * 0.5 + 0.5;
+      outCol = n * r3;
+      return true;
+   }
+   return false;
+}
+
+vec3 mirrorFloorBase(vec3 fp, vec3 rdUnit) {
+   float rad = length(fp.xz);
+   float fade = exp(-rad * 0.32);
+   float gx = abs(fract(fp.x * 2.5 + 0.5) - 0.5);
+   float gz = abs(fract(fp.z * 2.5 + 0.5) - 0.5);
+   float grid = smoothstep(0.035, 0.0, min(gx, gz));
+   float rings = smoothstep(0.04, 0.0, abs(fract(rad * 2.0) - 0.5));
+   vec3 base = vec3(0.025, 0.032, 0.045) * (0.4 + 0.6 * fade);
+   base += vec3(0.06, 0.14, 0.22) * grid * fade * 0.55;
+   base += vec3(0.12, 0.08, 0.24) * rings * fade * 0.45;
+   return base;
+}
+
+void main() {
+   float hitR;
+   vec3 hitPos, hitNorm, color;
+
+   // 第 1 遍：主光线始终完整执行 1000 步分形追踪（绝不提前被地面截断）
+   bool hitPrimary = traceVolume(origin, dir, localdir, len, hitR, hitPos, hitNorm, color);
+
+   // 检测地面镜子 (y = FLOOR_Y)
+   float tFloor = (FLOOR_Y - origin.y) / dir.y;
+   bool hitFloor = (dir.y < -0.0001) && (tFloor > 0.0) && (tFloor < 4.5 * len) && (!hitPrimary || tFloor < hitR);
+
+   if (hitFloor) {
+      vec3 fp = origin + dir * tFloor;
+      vec3 rdUnit = normalize(dir);
+      float rad = length(fp.xz);
+      // 镜面微涟漪法线
+      float wave = cos(rad * 18.0) * 0.010 * exp(-rad * 0.35);
+      vec2 radial = fp.xz / max(rad, 0.001);
+      vec3 floorN = normalize(vec3(radial.x * wave, 1.0, radial.y * wave));
+
+      vec3 reflDir1 = reflect(rdUnit, floorN);
+      vec3 reflDir2 = normalize(reflDir1 + vec3(0.014, 0.008, -0.014));
+      float reflLen = max(len * 1.45, length(fp) * 1.15);
+
+      float rHit1, rHit2;
+      vec3 rPos1, rNorm1, rCol1;
+      vec3 rPos2, rNorm2, rCol2;
+
+      // 第 2 遍 & 第 3 遍：从镜面发射两条 1000 步反射光线（主镜面反射 + 柔光微散射反射）
+      bool h1 = traceVolume(fp + floorN * 0.004, reflDir1, reflDir1, reflLen, rHit1, rPos1, rNorm1, rCol1);
+      bool h2 = traceVolume(fp + floorN * 0.004, reflDir2, reflDir2, reflLen, rHit2, rPos2, rNorm2, rCol2);
+
+      vec3 floorBase = mirrorFloorBase(fp, rdUnit);
+      vec3 reflCol = floorBase;
+      if (h1 && h2) {
+         reflCol = rCol1 * 0.72 + rCol2 * 0.28;
+      } else if (h1) {
+         reflCol = mix(floorBase, rCol1, 0.85);
+      } else if (h2) {
+         reflCol = mix(floorBase, rCol2, 0.65);
+      }
+
+      float fresnel = 0.58 + 0.40 * pow(1.0 - max(0.0, -rdUnit.y), 3.0);
+      float distAtten = exp(-rad * 0.14);
+      // 蘑菇底部接触阴影与辉光
+      float underGlow = exp(-rad * rad * 1.35) * 0.12;
+      color = mix(floorBase, reflCol * distAtten, fresnel) + vec3(0.08, 0.05, 0.16) * underGlow;
+   } else if (hitPrimary) {
+      // 命中 3D 模型表面时，也追加一遍 1000 步二次镜面反射追踪（自反射 + 地面镜反射）
+      vec3 rdUnit = normalize(dir);
+      vec3 surfRefl = reflect(rdUnit, hitNorm);
+      float sHit;
+      vec3 sPos, sNorm, sCol;
+      bool hSurf = traceVolume(hitPos + hitNorm * (len * 0.005), surfRefl, surfRefl, len, sHit, sPos, sNorm, sCol);
+      float fres = pow(1.0 - max(0.0, dot(-rdUnit, hitNorm)), 3.0);
+      if (hSurf) {
+         color = mix(color, sCol, 0.28 + 0.32 * fres);
+      } else if (surfRefl.y < -0.001) {
+         float tf = (FLOOR_Y - hitPos.y) / surfRefl.y;
+         if (tf > 0.0 && tf < 3.5 * len) {
+            vec3 fp2 = hitPos + surfRefl * tf;
+            color = mix(color, mirrorFloorBase(fp2, surfRefl) * 1.6, 0.22 * fres);
+         }
+      }
+   }
+
+   gl_FragColor = vec4(color.x, color.y, color.z, 1.0);
+}
+float kernal(vec3 ver){
+   vec3 a;
+   float b,c,d,e;
+   a=ver;
+   for(int i=0;i<5;i++){
+       b=length(a);
+       c=atan(a.y,a.x)*8.0;
+       e=1.0/b;
+       d=acos(a.z/b)*8.0;
+       b=pow(b,8.0);
+       a=vec3(b*sin(d)*cos(c),b*sin(d)*sin(c),b*cos(d))+ver;
+       if(b>6.0){
+           break;
+       }
+   }
+   return 4.0-a.x*a.x-a.y*a.y-a.z*a.z;
+}</script>
+
+<script>
+(() => {
+  'use strict';
+
+  // ===== cznull@bilibili / toolshu.com/vsbm 原版内核与预设 =====
+  const KERNELS = {
+    mushroom: `float kernal(vec3 ver){
+   vec3 a;
+   float b,c,d,e;
+   a=ver;
+   for(int i=0;i<5;i++){
+       b=length(a);
+       c=atan(a.y,a.x)*8.0;
+       e=1.0/b;
+       d=acos(a.z/b)*8.0;
+       b=pow(b,8.0);
+       a=vec3(b*sin(d)*cos(c),b*sin(d)*sin(c),b*cos(d))+ver;
+       if(b>6.0){
+           break;
+       }
+   }
+   return 4.0-a.x*a.x-a.y*a.y-a.z*a.z;
+}`,
+    cosine: `float kernal(vec3 ver){
+   float x,y,z;
+   x = cos(1.0 / (ver.x*ver.x + 0.06));
+   y = cos(1.0 / (ver.y*ver.y + 0.06));
+   z = cos(1.0 / (ver.z*ver.z + 0.06));
+   return -x-y-z-1.2;
+}`,
+    julia: `float kernal(vec3 ver){
+   float a,b,c;
+   a=ver.z;
+   b=0.0;
+   for(int i=0;i<20;i++){
+       c=a*a-b*b+ver.x;
+       b=2.0*a*b+ver.y;
+       a=c;
+       if(a*a+b*b>6.0){
+           break;
+       }
+   }
+   return 4.0-(a*a+b*b);
+}`
+  };
+
+  const SCENE_VIEWS = {
+    mushroom: { len: 1.95, ang1: 2.8, ang2: 0.48, ceny: -0.25, name: '毒蘑菇' },
+    cosine:   { len: 2.75, ang1: 2.8, ang2: 0.46, ceny: -0.25, name: '余弦场' },
+    julia:    { len: 3.00, ang1: 2.8, ang2: 0.46, ceny: -0.25, name: 'Julia' }
+  };
+
+  const PRESETS = [
+    { id: 'low',   name: '流畅', size: 512,  steps: 1000, bounce: 8, vol: 8, aa: '1× SSAA', scale: 0.50 },
+    { id: 'mid',   name: '均衡', size: 1024, steps: 1000, bounce: 8, vol: 8, aa: '1× SSAA', scale: 0.72 },
+    { id: 'high',  name: '高',   size: 1536, steps: 1000, bounce: 8, vol: 8, aa: '1× SSAA', scale: 0.95 },
+    { id: 'ultra', name: '极限', size: 2048, steps: 1000, bounce: 8, vol: 8, aa: '2× SSAA', scale: 1.15 },
+    { id: 'hell',  name: '炼狱', size: 3072, steps: 1000, bounce: 8, vol: 8, aa: '4× SSAA', scale: 1.35 }
+  ];
+  let presetIndex = 3; // 默认：极限 (2048×2048)
+
+  const canvas = document.getElementById('gl');
+  const fatal = document.getElementById('fatal');
+  const fatalMsg = document.getElementById('fatalMsg');
+
+  function fail(msg) {
+    fatalMsg.textContent = String(msg || 'unknown error');
+    fatal.hidden = false;
+  }
+
+  let toastTimer = 0;
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    if (!t) return;
+    t.textContent = msg;
+    t.hidden = false;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 1800);
+  }
+
+  const glAttrs = {
+    alpha: false,
+    depth: false,
+    stencil: false,
+    antialias: false,
+    premultipliedAlpha: false,
+    preserveDrawingBuffer: false,
+    powerPreference: 'high-performance'
+  };
+
+  let gl = null;
+  try {
+    gl = canvas.getContext('webgl', glAttrs)
+      || canvas.getContext('experimental-webgl', glAttrs)
+      || canvas.getContext('webgl2', glAttrs);
+  } catch (e) {
+    fail(e && e.message ? e.message : e);
+    return;
+  }
+  if (!gl) {
+    fail('浏览器未提供 WebGL 上下文（可能被禁用或硬件加速未开启）。');
+    return;
+  }
+
+  const VS_SRC = document.getElementById('vs').textContent.trim();
+  const FULL_FS = document.getElementById('fs').textContent.trim();
+  const FS_HEAD = FULL_FS.slice(0, FULL_FS.indexOf('float kernal(vec3 ver){')).trim() + '\n';
+
+  let activeScene = 'mushroom';
+  let currentKernel = KERNELS.mushroom;
+  const kernelEl = document.getElementById('vs-kernel');
+  if (kernelEl) kernelEl.value = currentKernel;
+
+  let vsShader = null;
+  let fsShader = null;
+  let program = null;
+  let vbo = null;
+  let loc = {};
+
+  function compilePipeline(kernelSrc, notifyError) {
+    if (!vsShader) {
+      vsShader = gl.createShader(gl.VERTEX_SHADER);
+      gl.shaderSource(vsShader, VS_SRC);
+      gl.compileShader(vsShader);
+      if (!gl.getShaderParameter(vsShader, gl.COMPILE_STATUS)) {
+        const log = gl.getShaderInfoLog(vsShader) || 'vertex shader error';
+        if (notifyError) showToast(log);
+        throw new Error('顶点着色器编译失败:\n' + log);
+      }
+    }
+    if (!fsShader) {
+      fsShader = gl.createShader(gl.FRAGMENT_SHADER);
+    }
+    gl.shaderSource(fsShader, FS_HEAD + kernelSrc);
+    gl.compileShader(fsShader);
+    if (!gl.getShaderParameter(fsShader, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(fsShader) || 'fragment shader error';
+      if (notifyError) {
+        showToast('着色器编译失败: ' + log.slice(0, 120));
+        return false;
+      }
+      throw new Error('片元着色器编译失败:\n' + log);
+    }
+
+    if (!program) {
+      program = gl.createProgram();
+      gl.attachShader(program, vsShader);
+      gl.attachShader(program, fsShader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      const log = gl.getProgramInfoLog(program) || 'program link error';
+      if (notifyError) {
+        showToast('着色器链接失败: ' + log.slice(0, 120));
+        return false;
+      }
+      throw new Error('着色器链接失败:\n' + log);
+    }
+
+    gl.useProgram(program);
+    loc = {
+      position: gl.getAttribLocation(program, 'position'),
+      right: gl.getUniformLocation(program, 'right'),
+      forward: gl.getUniformLocation(program, 'forward'),
+      up: gl.getUniformLocation(program, 'up'),
+      origin: gl.getUniformLocation(program, 'origin'),
+      x: gl.getUniformLocation(program, 'x'),
+      y: gl.getUniformLocation(program, 'y'),
+      len: gl.getUniformLocation(program, 'len')
+    };
+
+    if (!vbo) {
+      vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]),
+        gl.STATIC_DRAW
+      );
+    }
+    if (loc.position >= 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.vertexAttribPointer(loc.position, 3, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(loc.position);
+    }
+    return true;
+  }
+
+  try {
+    compilePipeline(currentKernel, false);
+  } catch (e) {
+    fail(e && e.message ? e.message : e);
+    return;
+  }
+
+  // ===== 视角与相机参数（与 toolshu.com/vsbm 完全一致） =====
+  let len = 1.6;
+  let ang1 = 2.8;
+  let ang2 = 0.4;
+  let cenx = 0.0;
+  let ceny = 0.0;
+  let cenz = 0.0;
+  let autoRotate = true;
+
+  function resetView() {
+    const v = SCENE_VIEWS[activeScene] || SCENE_VIEWS.mushroom;
+    len = v.len;
+    ang1 = v.ang1;
+    ang2 = v.ang2;
+    cenx = 0.0;
+    ceny = typeof v.ceny === 'number' ? v.ceny : -0.25;
+    cenz = 0.0;
+    autoRotate = true;
+  }
+  resetView();
+
+  const maxTex = Math.max(1024, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096);
+  const dprCap = Math.min(window.devicePixelRatio || 1, 3);
+  let viewSquare = 1024;
+
+  function currentPreset() { return PRESETS[presetIndex]; }
+
+  function resize() {
+    const cssW = Math.max(1, window.innerWidth || 1024);
+    const cssH = Math.max(1, window.innerHeight || 1024);
+    viewSquare = Math.min(cssW, cssH);
+    canvas.style.width = viewSquare + 'px';
+    canvas.style.height = viewSquare + 'px';
+
+    const p = currentPreset();
+    const side = Math.min(p.size, maxTex);
+    if (canvas.width !== side || canvas.height !== side) {
+      canvas.width = side;
+      canvas.height = side;
+    }
+    gl.viewport(0, 0, side, side);
+
+    document.getElementById('res').textContent = side + ' × ' + side;
+    document.getElementById('scale').textContent = (side / 1024).toFixed(2) + '×';
+    document.getElementById('steps').textContent = String(p.steps);
+    document.getElementById('bounce').textContent = String(p.bounce);
+    document.getElementById('vol').textContent = String(p.vol);
+    document.getElementById('aa').textContent = side + '²';
+    const qSel = document.getElementById('vs-quality');
+    if (qSel) qSel.value = String(p.size);
+  }
+
+  const els = {
+    fps: document.getElementById('fps'),
+    fpsMax: document.getElementById('vs-fps-max'),
+    low1: document.getElementById('low1'),
+    fpsAvg: document.getElementById('vs-fps-avg'),
+    fpsStab: document.getElementById('vs-fps-stab'),
+    frameMs: document.getElementById('frameMs'),
+    uptime: document.getElementById('uptime'),
+    gpu: document.getElementById('gpu'),
+    spark: document.getElementById('spark'),
+    pauseBtn: document.getElementById('pauseBtn'),
+    qualityBtn: document.getElementById('qualityBtn'),
+    pausedTag: document.getElementById('pausedTag'),
+    showBtn: document.getElementById('showBtn'),
+    side: document.getElementById('vs-side'),
+    modal: document.getElementById('vs-modal')
+  };
+
+  let gpuName = 'WebGL GPU';
+  try {
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) {
+      const raw = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '';
+      if (raw) {
+        gpuName = raw
+          .replace(/^ANGLE\s*\((.+)\)$/i, '$1')
+          .replace(/Direct3D.*$/i, '')
+          .replace(/\s+vs_.*$/i, '')
+          .trim() || raw;
+      }
+    }
+  } catch (_) {}
+  els.gpu.textContent = gpuName;
+  els.gpu.title = gpuName;
+
+  const sparkCtx = els.spark.getContext('2d');
+  const HIST = 120;
+  const frameTimes = [];
+  const fpsHistory = [];
+  let maxFps = 0;
+  let minFps = 0;
+  let sumFps = 0;
+  let sampleCount = 0;
+
+  function pushFrame(dt) {
+    frameTimes.push(dt);
+    if (frameTimes.length > HIST) frameTimes.shift();
+    const curFps = Math.round(1000 / Math.max(dt, 1));
+    fpsHistory.push(curFps);
+    if (fpsHistory.length > HIST) fpsHistory.shift();
+    if (!sampleCount) {
+      maxFps = curFps;
+      minFps = curFps;
+    } else {
+      if (curFps > maxFps) maxFps = curFps;
+      if (curFps < minFps) minFps = curFps;
+    }
+    sumFps += curFps;
+    sampleCount++;
+  }
+
+  function average(arr) {
+    if (!arr.length) return 0;
+    let s = 0;
+    for (let i = 0; i < arr.length; i++) s += arr[i];
+    return s / arr.length;
+  }
+
+  function calcStability() {
+    if (fpsHistory.length < 6) return null;
+    const avg = average(fpsHistory);
+    if (avg <= 0) return 0;
+    let sq = 0;
+    for (let i = 0; i < fpsHistory.length; i++) {
+      const d = fpsHistory[i] - avg;
+      sq += d * d;
+    }
+    const sd = Math.sqrt(sq / fpsHistory.length);
+    return Math.round(Math.max(0, Math.min(100, 100 - (sd / avg) * 100)));
+  }
+
+  function drawSpark() {
+    const c = sparkCtx;
+    if (!c) return;
+    const W = els.spark.width, H = els.spark.height;
+    c.clearRect(0, 0, W, H);
+    const n = frameTimes.length;
+    if (!n) return;
+    const scaleY = H / 50;
+    const bw = W / n;
+    for (let i = 0; i < n; i++) {
+      const dt = Math.min(frameTimes[i], 50);
+      const bh = Math.max(1, dt * scaleY);
+      c.fillStyle = dt <= 17 ? 'rgba(115,209,61,.75)'
+        : dt <= 34 ? 'rgba(250,219,20,.8)'
+        : 'rgba(255,107,74,.85)';
+      c.fillRect(i * bw, H - bh, Math.max(1, bw - 0.6), bh);
+    }
+  }
+
+  function fmtDuration(sec) {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    return String(m).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  // ===== 渲染循环 =====
+  let raf = 0;
+  let lastTs = 0;
+  let runTime = 0;
+  let paused = false;
+  let lastHud = 0;
+
+  function render() {
+    gl.useProgram(program);
+    gl.uniform1f(loc.x, 1.0);
+    gl.uniform1f(loc.y, 1.0);
+    gl.uniform1f(loc.len, len);
+    gl.uniform3f(
+      loc.origin,
+      len * Math.cos(ang1) * Math.cos(ang2) + cenx,
+      len * Math.sin(ang2) + ceny,
+      len * Math.sin(ang1) * Math.cos(ang2) + cenz
+    );
+    gl.uniform3f(loc.right, Math.sin(ang1), 0.0, -Math.cos(ang1));
+    gl.uniform3f(
+      loc.up,
+      -Math.sin(ang2) * Math.cos(ang1),
+      Math.cos(ang2),
+      -Math.sin(ang2) * Math.sin(ang1)
+    );
+    gl.uniform3f(
+      loc.forward,
+      -Math.cos(ang1) * Math.cos(ang2),
+      -Math.sin(ang2),
+      -Math.sin(ang1) * Math.cos(ang2)
+    );
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+
+  function updateHud() {
+    els.uptime.textContent = fmtDuration(runTime);
+    if (frameTimes.length < 2) return;
+    const recent = frameTimes.slice(-30);
+    const avgDt = average(recent);
+    if (avgDt > 0) {
+      const liveFps = 1000 / avgDt;
+      els.fps.textContent = liveFps >= 100 ? String(Math.round(liveFps)) : liveFps.toFixed(1);
+      els.frameMs.textContent = avgDt.toFixed(1) + ' ms';
+      if (els.fpsMax) els.fpsMax.textContent = String(maxFps);
+      els.low1.textContent = String(minFps);
+      if (els.fpsAvg) els.fpsAvg.textContent = String(Math.round(sumFps / Math.max(1, sampleCount)));
+      const stab = calcStability();
+      if (els.fpsStab) els.fpsStab.textContent = stab == null ? '--' : stab + '%';
+    }
+  }
+
+  function tick(ts) {
+    if (paused) return;
+    let dt = lastTs ? ts - lastTs : 0;
+    lastTs = ts;
+    if (dt > 250) dt = 16.7;
+
+    if (dt > 0) {
+      runTime += Math.min(dt, 100) / 1000;
+      pushFrame(dt);
+    }
+
+    if (autoRotate) ang1 += 0.01;
+    render();
+    drawSpark();
+
+    if (ts - lastHud > 200) {
+      lastHud = ts;
+      updateHud();
+    }
+
+    raf = requestAnimationFrame(tick);
+  }
+
+  function start() {
+    if (raf) return;
+    paused = false;
+    lastTs = 0;
+    els.pausedTag.hidden = true;
+    els.pauseBtn.textContent = '暂停';
+    raf = requestAnimationFrame(tick);
+  }
+
+  function stop() {
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    paused = true;
+    els.pausedTag.hidden = false;
+    els.pauseBtn.textContent = '继续';
+  }
+
+  function resetStats() {
+    frameTimes.length = 0;
+    fpsHistory.length = 0;
+    maxFps = 0;
+    minFps = 0;
+    sumFps = 0;
+    sampleCount = 0;
+    runTime = 0;
+    els.fps.textContent = '--';
+    if (els.fpsMax) els.fpsMax.textContent = '--';
+    els.low1.textContent = '--';
+    if (els.fpsAvg) els.fpsAvg.textContent = '--';
+    if (els.fpsStab) els.fpsStab.textContent = '--';
+    els.frameMs.textContent = '--';
+    els.uptime.textContent = '00:00';
+    drawSpark();
+  }
+
+  function cycleQuality() {
+    presetIndex = (presetIndex + 1) % PRESETS.length;
+    els.qualityBtn.textContent = '画质：' + currentPreset().name;
+    resize();
+    resetStats();
+    if (paused) render();
+  }
+
+  function setHudHidden(hidden) {
+    document.body.classList.toggle('hud-hidden', hidden);
+    els.showBtn.hidden = !hidden;
+    const b = document.querySelector('[data-action="hide"]');
+    if (b) b.textContent = hidden ? '显示 H' : '隐藏 H';
+  }
+
+  function toggleFullscreen() {
+    const d = document;
+    const el = d.documentElement;
+    const isFs = d.fullscreenElement || d.webkitFullscreenElement;
+    try {
+      if (isFs) {
+        (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+      } else {
+        const req = el.requestFullscreen || el.webkitRequestFullscreen;
+        if (req) req.call(el);
+      }
+    } catch (_) {}
+  }
+
+  function buildReportText() {
+    const avg = sampleCount ? Math.round(sumFps / sampleCount) : 0;
+    const stab = calcStability();
+    const sceneName = SCENE_VIEWS[activeScene] ? SCENE_VIEWS[activeScene].name : '自定义';
+    return [
+      '=== 毒蘑菇性能测试报告 (Volume Shader BM) ===',
+      'GPU: ' + gpuName,
+      '场景: ' + sceneName,
+      '渲染分辨率: ' + canvas.width + ' × ' + canvas.height,
+      '档位: ' + currentPreset().name,
+      '平均 FPS: ' + avg,
+      '最大 FPS: ' + maxFps,
+      '最小 FPS: ' + minFps,
+      '稳定性: ' + (stab == null ? '-' : stab + '%'),
+      '采样帧数: ' + sampleCount
+    ].join('\n');
+  }
+
+  function openReport() {
+    if (!sampleCount) {
+      showToast('先跑几帧再看成绩');
+      return;
+    }
+    const avg = Math.round(sumFps / sampleCount);
+    const stab = calcStability();
+    const rAvg = document.getElementById('vs-r-avg');
+    const rStab = document.getElementById('vs-r-stab');
+    const rRange = document.getElementById('vs-r-range');
+    const rRes = document.getElementById('vs-r-res');
+    const rGpu = document.getElementById('vs-r-gpu');
+    if (rAvg) rAvg.textContent = String(avg);
+    if (rStab) rStab.textContent = stab == null ? '--' : stab + '%';
+    if (rRange) rRange.textContent = maxFps + ' / ' + minFps;
+    if (rRes) rRes.textContent = canvas.width + ' × ' + canvas.height;
+    if (rGpu) rGpu.textContent = 'GPU: ' + gpuName;
+    if (els.side) els.side.classList.remove('is-open');
+    if (els.modal) els.modal.classList.add('is-on');
+  }
+
+  els.showBtn.addEventListener('click', () => setHudHidden(false));
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+    if (action === 'pause') {
+      if (paused) start(); else stop();
+    } else if (action === 'quality') {
+      cycleQuality();
+    } else if (action === 'fullscreen') {
+      toggleFullscreen();
+    } else if (action === 'hide') {
+      setHudHidden(!document.body.classList.contains('hud-hidden'));
+    } else if (action === 'settings') {
+      if (els.modal) els.modal.classList.remove('is-on');
+      if (els.side) els.side.classList.toggle('is-open');
+    } else if (action === 'report') {
+      openReport();
+    }
+  });
+
+  // 设置面板与成绩弹窗事件
+  const sideClose = document.getElementById('vs-side-close');
+  if (sideClose) sideClose.addEventListener('click', () => els.side && els.side.classList.remove('is-open'));
+
+  const modalClose = document.getElementById('vs-modal-close');
+  if (modalClose) modalClose.addEventListener('click', () => els.modal && els.modal.classList.remove('is-on'));
+
+  const copyBtn = document.getElementById('vs-copy');
+  if (copyBtn) copyBtn.addEventListener('click', () => {
+    const txt = buildReportText();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(() => showToast('报告已复制'));
+    }
+  });
+
+  const dlBtn = document.getElementById('vs-download');
+  if (dlBtn) dlBtn.addEventListener('click', () => {
+    const txt = buildReportText();
+    const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'vsbm-report.txt';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('报告已下载');
+  });
+
+  const presetsEl = document.getElementById('vs-presets');
+  if (presetsEl) {
+    presetsEl.addEventListener('click', (e) => {
+      const b = e.target.closest ? e.target.closest('[data-preset]') : null;
+      if (!b) return;
+      const key = b.getAttribute('data-preset');
+      if (!KERNELS[key]) return;
+      activeScene = key;
+      currentKernel = KERNELS[key];
+      if (kernelEl) kernelEl.value = currentKernel;
+      const all = presetsEl.querySelectorAll('button');
+      for (let i = 0; i < all.length; i++) {
+        all[i].classList.toggle('is-on', all[i].getAttribute('data-preset') === key);
+      }
+      if (compilePipeline(currentKernel, true)) {
+        resetView();
+        resetStats();
+        if (paused) render();
+        showToast('已切换预设：' + SCENE_VIEWS[key].name);
+      }
+    });
+  }
+
+  const qualitySel = document.getElementById('vs-quality');
+  if (qualitySel) {
+    qualitySel.addEventListener('change', () => {
+      const sz = parseInt(qualitySel.value, 10);
+      const idx = PRESETS.findIndex((p) => p.size === sz);
+      if (idx >= 0) {
+        presetIndex = idx;
+        els.qualityBtn.textContent = '画质：' + currentPreset().name;
+        resize();
+        resetStats();
+        if (paused) render();
+      }
+    });
+  }
+
+  const applyBtn = document.getElementById('vs-apply');
+  if (applyBtn) {
+    applyBtn.addEventListener('click', () => {
+      if (!kernelEl) return;
+      currentKernel = kernelEl.value;
+      if (compilePipeline(currentKernel, true)) {
+        resetStats();
+        if (paused) render();
+        showToast('Kernel 已编译生效');
+      }
+    });
+  }
+
+  const resetKernelBtn = document.getElementById('vs-reset-kernel');
+  if (resetKernelBtn) {
+    resetKernelBtn.addEventListener('click', () => {
+      activeScene = 'mushroom';
+      currentKernel = KERNELS.mushroom;
+      if (kernelEl) kernelEl.value = currentKernel;
+      if (compilePipeline(currentKernel, true)) {
+        resetView();
+        resetStats();
+        if (paused) render();
+        showToast('已恢复 cznull 默认毒蘑菇内核');
+      }
+    });
+  }
+
+  const resetViewBtn = document.getElementById('vs-reset-view');
+  if (resetViewBtn) {
+    resetViewBtn.addEventListener('click', () => {
+      resetView();
+      if (paused) render();
+      showToast('视角已重置');
+    });
+  }
+
+  // ===== 鼠标 / 触屏交互（原版旋转、平移、缩放） =====
+  let dragLeft = false;
+  let dragRight = false;
+  let lastX = 0, lastY = 0;
+  let lastX2 = 0, lastY2 = 0;
+  let touchCount = 0;
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 0) { dragLeft = true; autoRotate = false; }
+    if (e.button === 2) { dragRight = true; autoRotate = false; }
+    lastX = e.clientX;
+    lastY = e.clientY;
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) dragLeft = false;
+    if (e.button === 2) dragRight = false;
+    if (!dragLeft && !dragRight) autoRotate = true;
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    if (dragLeft) {
+      ang1 += dx * 0.002;
+      ang2 += dy * 0.002;
+      if (paused) render();
+    }
+    if (dragRight) {
+      const l = len * 2.0 / Math.max(2, viewSquare * 2);
+      cenx += l * (-dx * Math.sin(ang1) - dy * Math.sin(ang2) * Math.cos(ang1));
+      ceny += l * (dy * Math.cos(ang2));
+      cenz += l * (dx * Math.cos(ang1) - dy * Math.sin(ang2) * Math.sin(ang1));
+      if (paused) render();
+    }
+    lastX = e.clientX;
+    lastY = e.clientY;
+  });
+
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const delta = typeof e.deltaY === 'number' ? -e.deltaY : e.wheelDelta;
+    len *= Math.exp(-0.001 * delta);
+    if (paused) render();
+  }, { passive: false });
+
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  canvas.addEventListener('touchstart', (e) => {
+    const n = e.touches.length;
+    if (n >= 1) {
+      lastX = e.touches[0].clientX;
+      lastY = e.touches[0].clientY;
+    }
+    if (n >= 2) {
+      lastX2 = e.touches[1].clientX;
+      lastY2 = e.touches[1].clientY;
+    }
+    touchCount = n;
+    autoRotate = false;
+  }, { passive: true });
+
+  canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    const n = e.touches.length;
+    if (n === 1 && touchCount === 1) {
+      const t0 = e.touches[0];
+      ang1 += (t0.clientX - lastX) * 0.002;
+      ang2 += (t0.clientY - lastY) * 0.002;
+      lastX = t0.clientX;
+      lastY = t0.clientY;
+      if (paused) render();
+    } else if (n === 2) {
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const l = len * 1.0 / Math.max(2, viewSquare * 2);
+      const dx = t0.clientX + t1.clientX - lastX - lastX2;
+      const dy = t0.clientY + t1.clientY - lastY - lastY2;
+      cenx += l * (-dx * Math.sin(ang1) - dy * Math.sin(ang2) * Math.cos(ang1));
+      ceny += l * (dy * Math.cos(ang2));
+      cenz += l * (dx * Math.cos(ang1) - dy * Math.sin(ang2) * Math.sin(ang1));
+      const dPrev = Math.sqrt((lastX - lastX2) * (lastX - lastX2) + (lastY - lastY2) * (lastY - lastY2) + 1.0);
+      lastX = t0.clientX;
+      lastY = t0.clientY;
+      lastX2 = t1.clientX;
+      lastY2 = t1.clientY;
+      const dNow = Math.sqrt((lastX - lastX2) * (lastX - lastX2) + (lastY - lastY2) * (lastY - lastY2) + 1.0);
+      len *= dPrev / dNow;
+      if (paused) render();
+    }
+    touchCount = n;
+  }, { passive: false });
+
+  canvas.addEventListener('touchend', (e) => {
+    touchCount = e.touches.length;
+    if (touchCount === 0) autoRotate = true;
+  }, { passive: true });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    const k = e.key.toLowerCase();
+    if (k === ' ') {
+      e.preventDefault();
+      if (paused) start(); else stop();
+    } else if (k === 'h') {
+      setHudHidden(!document.body.classList.contains('hud-hidden'));
+    } else if (k === 'q') {
+      cycleQuality();
+    } else if (k === 'f') {
+      toggleFullscreen();
+    } else if (k === 'r') {
+      resetView();
+      resetStats();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    resize();
+    if (paused) render();
+  }, { passive: true });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) lastTs = 0;
+  });
+
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    fail('WebGL 上下文丢失（通常由 GPU 驱动重置或显存不足引起）。刷新页面即可重新测试。');
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    window.location.reload();
+  });
+
+  // 打开页面即刻播放
+  resize();
+  drawSpark();
+  start();
+})();
+</script>
+</body>
+</html>
